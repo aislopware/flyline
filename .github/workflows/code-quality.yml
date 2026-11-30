@@ -39,7 +39,7 @@ jobs:
       # Same version as rust-toolchain.toml, so this gate and local clippy agree.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -56,7 +56,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-shear@1.14.0
+          tool: cargo-shear@1.14.1
 
       - name: Check for unused dependencies
         run: cargo shear
@@ -80,7 +80,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -93,7 +93,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest@0.9.150
+          tool: cargo-nextest@0.9.152
 
       - name: Install bash 5 for the bash -n differential tests
         # /bin/bash on macOS is 3.2; the tests skip a bash older than 5.
@@ -110,7 +110,7 @@ jobs:
       - name: Vendored ratatui, termina and flycomp tests
         # vendor/ratatui pins `stable`; build with the same pinned toolchain.
         env:
-          RUSTUP_TOOLCHAIN: "1.100.0"
+          RUSTUP_TOOLCHAIN: "1.100.1"
         run: |
           (cd vendor/ratatui && cargo nextest run -p ratatui-core -p ratatui-termina --lib --locked)
           (cd vendor/termina && cargo nextest run --lib --locked)
@@ -135,7 +135,7 @@ jobs:
           key: msrv-1.91
 
       - name: Check advertised minimum Rust version
-        # rust-toolchain.toml pins 1.100.0 for the workspace; this job must
+        # rust-toolchain.toml pins 1.100.1 for the workspace; this job must
         # override it explicitly or rustup follows the file and the check
         # below runs on the pinned version instead of exercising the MSRV.
         env:

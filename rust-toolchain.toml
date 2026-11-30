@@ -3,5 +3,5 @@
 # a lint nobody saw locally. Bump this deliberately, with the code-quality gate
 # run on the new version. The MSRV is `rust-version` in Cargo.toml.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["clippy", "rustfmt"]
