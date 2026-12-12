@@ -40,6 +40,10 @@ impl App<'_> {
 }
 
 impl CompletionPreview {
+    pub(super) fn before_cursor(&self) -> &str {
+        &self.text[..self.cursor_in_preview]
+    }
+
     pub(super) fn new(
         buffer: &flybuffer::TextBuffer,
         target: &flybuffer::SubString,
@@ -78,15 +82,20 @@ impl CompletionPreview {
         let display_body: Vec<_> = suggestion.s.char_indices().collect();
         // Align case-insensitive prefixes in lowercase coordinates: one input
         // character may correspond to several candidate characters or vice versa.
+        // Account for an auto-inserted opening quote (`'...'` / `"..."`) when
+        // the typed prefix itself is unquoted.
+        let target_body = &target.s[prefix_len..body_end];
+        let quote_offset = usize::from(
+            suggestion.s.starts_with(['\'', '"']) && !target_body.starts_with(['\'', '"']),
+        );
         let expand_case = !matching_indices.is_empty()
             && matching_indices
                 .iter()
                 .copied()
-                .eq(0..matching_indices.len())
-            && suggestion
-                .s
+                .eq(quote_offset..quote_offset + matching_indices.len())
+            && suggestion.s[quote_offset..]
                 .to_lowercase()
-                .starts_with(&target.s[prefix_len..body_end].to_lowercase());
+                .starts_with(&target_body.to_lowercase());
         let mut matches = matching_indices
             .iter()
             .filter_map(|&index| display_body.get(index))
@@ -398,6 +407,27 @@ mod tests {
             ("e", "e\u{301}clair", vec![0], 1, "e\u{301}"),
             ("é", "été", vec![0], "é".len(), "é"),
             ("f*", "far", vec![], 2, "f"),
+            (
+                "İs",
+                "'i\u{307}stanbul noise'",
+                vec![1, 2, 3],
+                "İs".len(),
+                "'i\u{307}s",
+            ),
+            (
+                "i\u{307}st",
+                "'İstanbul noise'",
+                vec![1, 2, 3],
+                "i\u{307}".len(),
+                "'İ",
+            ),
+            (
+                "i\u{307}st",
+                "'İstanbul noise'",
+                vec![1, 2, 3],
+                "i\u{307}st".len(),
+                "'İst",
+            ),
         ] {
             let spans = render_at(
                 &format!("cmd {input} tail"),
@@ -728,6 +758,28 @@ mod tests {
         );
         assert_eq!(text(&auto_quoted), "cmd 'background noise'");
         assert_eq!(emphasized_text(&auto_quoted), "back");
+
+        let quoted_expanded = render_matched(
+            "cmd İs",
+            "İs",
+            &ProcessedSuggestion::new("'i\u{307}stanbul noise'", "", ""),
+            &[1, 2, 3],
+            &Palette::dark(),
+        );
+        assert_eq!(text(&quoted_expanded), "cmd 'i\u{307}stanbul noise'");
+        assert_eq!(emphasized_text(&quoted_expanded), "i\u{307}s");
+        assert_eq!(before_cursor(&quoted_expanded), "cmd 'i\u{307}s");
+
+        let quoted_contracted = render_matched(
+            "cmd i\u{307}st",
+            "i\u{307}st",
+            &ProcessedSuggestion::new("'İstanbul noise'", "", ""),
+            &[1, 2, 3],
+            &Palette::dark(),
+        );
+        assert_eq!(text(&quoted_contracted), "cmd 'İstanbul noise'");
+        assert_eq!(emphasized_text(&quoted_contracted), "İst");
+        assert_eq!(before_cursor(&quoted_contracted), "cmd 'İst");
     }
 
     fn text(spans: &[DrawableBufferSpan]) -> String {
