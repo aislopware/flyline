@@ -19,6 +19,7 @@ struct SourceMapping {
 pub(super) struct CompletionPreview {
     range: Range<usize>,
     text: String,
+    body_start: usize,
     cursor: usize,
     cursor_in_preview: usize,
     mapping: Vec<SourceMapping>,
@@ -165,6 +166,7 @@ impl CompletionPreview {
         Some(Self {
             range: target.start..end,
             text,
+            body_start: suggestion.prefix.len(),
             cursor,
             cursor_in_preview,
             mapping,
@@ -252,6 +254,7 @@ impl FormattedBuffer {
         matched_style: Style,
     ) -> bool {
         let mut mapping = preview.mapping.iter().peekable();
+        let mut body_start_marked = false;
         for (byte, graph) in preview.text.grapheme_indices(true) {
             while mapping
                 .peek()
@@ -278,11 +281,15 @@ impl FormattedBuffer {
                 style.add_modifier(Modifier::ITALIC)
             };
             let newline = graph == "\n" || graph == "\r\n";
+            let is_preview_start = !body_start_marked && byte >= preview.body_start;
+            if is_preview_start {
+                body_start_marked = true;
+            }
             out.push(DrawableBufferSpan {
                 span: Span::styled(if newline { " " } else { graph }.to_owned(), style),
                 tags: vec![Tag::Command(source.unwrap_or(preview.cursor))],
                 is_cursor: is_cursor && is_match,
-                is_preview_start: byte == 0,
+                is_preview_start,
                 is_in_selection: false,
                 newline,
             });
@@ -457,6 +464,8 @@ mod tests {
             &Palette::dark(),
         );
         assert_eq!(before_cursor(&path), "cmd rép/é");
+        let body_start = path.iter().position(|s| s.is_preview_start).unwrap();
+        assert_eq!(text(&path[..body_start]), "cmd rép/");
         let suggestion = ProcessedSuggestion::new("été", "\"", "\"");
         for (cursor, expected) in [("\"é".len(), "cmd \"é"), ("\"é\"".len(), "cmd \"été\"")] {
             let spans = render_at(

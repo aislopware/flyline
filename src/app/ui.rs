@@ -2230,13 +2230,14 @@ fn auto_suggestions_popup_anchor_col(
     suggestion_prefix_width: usize,
     buffer: &str,
     cursor_byte_pos: usize,
-    preview_start_col: Option<usize>,
+    preview_body_start_col: Option<usize>,
     left_chrome: usize,
 ) -> usize {
-    if let Some(anchor) = preview_start_col {
-        return anchor
-            .saturating_add(suggestion_prefix_width)
-            .saturating_sub(left_chrome);
+    // When an inline preview is rendered, `preview_body_start_col` is already
+    // the rendered terminal column of the completion body (after any preserved
+    // prefix, including soft wraps across terminal margins).
+    if let Some(body_col) = preview_body_start_col {
+        return body_col.saturating_sub(left_chrome);
     }
     let wuc_start = word_under_cursor.start;
     if wuc_start <= cursor_byte_pos {
@@ -2368,6 +2369,20 @@ mod tests {
         );
         assert_eq!(wrapped_raw, 73);
         assert_eq!(wrapped_preview, wrapped_raw);
+
+        // Preserved prefix wrapping across right margin: "some/dir/f" starts at col 75 on
+        // an 80-column terminal, "some/dir/" wraps so the completion body "foo" starts at
+        // col 4 on the next row -> anchor 4 - 2 = 2 (no double-adding suggestion_prefix_width).
+        let wrapped_prefix_preview = auto_suggestions_popup_anchor_col(
+            5,
+            &SubString::from_parts("some/dir/f", 3),
+            9,
+            "ls some/dir/f",
+            13,
+            Some(4),
+            2,
+        );
+        assert_eq!(wrapped_prefix_preview, 2);
     }
 
     #[test]
