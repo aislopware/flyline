@@ -2442,7 +2442,7 @@ impl ActiveSuggestions {
             max_width_cache: std::cell::Cell::new(Some(initial_max_width)),
         };
 
-        active_sug.update_fuzzy_filtered();
+        active_sug.update_fuzzy_filtered(false);
         active_sug
     }
 
@@ -2703,7 +2703,7 @@ impl ActiveSuggestions {
         // rendering so they become available in subsequent frames.
         let newly_processed = self.process_chunk();
         if !newly_processed.is_empty() {
-            self.update_fuzzy_filtered();
+            self.update_fuzzy_filtered(true);
         }
 
         let n = self.filtered_suggestions.len();
@@ -2848,7 +2848,7 @@ impl ActiveSuggestions {
     pub fn into_list(&mut self, max_rows: usize, palette: &Palette) -> Vec<SuggestionFormatted> {
         let newly_processed = self.process_chunk();
         if !newly_processed.is_empty() {
-            self.update_fuzzy_filtered();
+            self.update_fuzzy_filtered(true);
         }
 
         let n = self.filtered_suggestions.len();
@@ -2997,7 +2997,7 @@ impl ActiveSuggestions {
 
     pub fn update_word_under_cursor(&mut self, new_word_under_cursor: &SubString) {
         self.word_under_cursor = new_word_under_cursor.clone();
-        self.update_fuzzy_filtered();
+        self.update_fuzzy_filtered(false);
     }
 
     /// Selected candidate and its character match positions. Background menus
@@ -3011,14 +3011,19 @@ impl ActiveSuggestions {
     }
 
     /// Apply fuzzy search filtering to the suggestions based on the given pattern.
-    fn update_fuzzy_filtered(&mut self) {
+    ///
+    /// Pass `preserve_selection = true` when background chunks arrive so the
+    /// currently previewed candidate does not unexpectedly jump; pass `false`
+    /// when the user edits the query so selection jumps to the new top match.
+    fn update_fuzzy_filtered(&mut self, preserve_selection: bool) {
         let had_selection = self.selected_coord.is_some();
-        // New chunks may reorder the results. Keep the selected candidate so
-        // the preview and the next acceptance do not unexpectedly change.
-        let selected_suggestion_idx = self
-            .current_1d_index()
-            .and_then(|idx| self.filtered_suggestions.get(idx))
-            .map(|item| item.suggestion_idx);
+        let selected_suggestion_idx = preserve_selection
+            .then(|| {
+                self.current_1d_index()
+                    .and_then(|idx| self.filtered_suggestions.get(idx))
+                    .map(|item| item.suggestion_idx)
+            })
+            .flatten();
         let raw_pattern = self.word_under_cursor.s.as_str();
         log::debug!(
             "Applying fuzzy filter with raw_pattern {:?} on {} processed suggestions ({} still unprocessed)",
@@ -3268,9 +3273,33 @@ mod preview_selection_tests {
         active
             .processed_suggestions
             .push(ProcessedSuggestion::new("faa", "", ""));
-        active.update_fuzzy_filtered();
+        active.update_fuzzy_filtered(true);
         assert_eq!(active.selected_suggestion().unwrap().0.s, "foo");
         assert_eq!(active.current_1d_index(), Some(2));
+    }
+
+    #[test]
+    fn refining_query_selects_new_top_match_instead_of_pinning_previous_selection() {
+        let mut active = ActiveSuggestions::new(
+            ActiveSuggestionsBuilder::from_processed(
+                ["a_foo", "foo"].map(|s| ProcessedSuggestion::new(s, "", "")),
+            ),
+            SubString {
+                start: 4,
+                s: String::new(),
+            },
+            std::time::Duration::ZERO,
+            false,
+            crate::settings::SuggestionSortOrder::Alphabetical,
+            crate::settings::FuzzyMode::All,
+        );
+        assert_eq!(active.selected_suggestion().unwrap().0.s, "a_foo");
+        active.update_word_under_cursor(&SubString {
+            start: 4,
+            s: "foo".into(),
+        });
+        assert_eq!(active.selected_suggestion().unwrap().0.s, "foo");
+        assert_eq!(active.current_1d_index(), Some(0));
     }
 
     #[test]
@@ -3278,7 +3307,7 @@ mod preview_selection_tests {
         let mut active = suggestions();
         active.auto_started = true;
         active.selected_coord = None;
-        active.update_fuzzy_filtered();
+        active.update_fuzzy_filtered(true);
         assert!(active.selected_suggestion().is_none());
         active.on_tab(false);
         assert_eq!(active.selected_suggestion().unwrap().0.s, "far");

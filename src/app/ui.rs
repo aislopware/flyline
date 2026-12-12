@@ -928,7 +928,7 @@ impl App<'_> {
                         cursor_pos_maybe,
                     );
                 } else if crate::settings().auto_suggest {
-                    Self::render_auto_suggestions(
+                    Self::render_auto_suggestions_with_preview(
                         crate::settings(),
                         active_suggestions,
                         &mut content,
@@ -937,6 +937,9 @@ impl App<'_> {
                         cursor_pos_maybe,
                         self.buffer.buffer(),
                         self.buffer.cursor_byte_pos(),
+                        preview
+                            .as_ref()
+                            .map(super::completion_preview::CompletionPreview::before_cursor),
                         scrollbar_style,
                         terminal_height,
                     );
@@ -1817,10 +1820,39 @@ impl App<'_> {
         active_suggestions: &mut ActiveSuggestions,
         content: &mut Contents,
         width: u16,
+        rows_left_before_end_of_screen: u16,
+        cursor_pos_maybe: Option<Coord>,
+        buffer: &str,
+        cursor_byte_pos: usize,
+        scrollbar_style: Style,
+        terminal_height: u16,
+    ) {
+        Self::render_auto_suggestions_with_preview(
+            settings,
+            active_suggestions,
+            content,
+            width,
+            rows_left_before_end_of_screen,
+            cursor_pos_maybe,
+            buffer,
+            cursor_byte_pos,
+            None,
+            scrollbar_style,
+            terminal_height,
+        );
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn render_auto_suggestions_with_preview(
+        settings: &Settings,
+        active_suggestions: &mut ActiveSuggestions,
+        content: &mut Contents,
+        width: u16,
         _rows_left_before_end_of_screen: u16,
         cursor_pos_maybe: Option<Coord>,
         buffer: &str,
         cursor_byte_pos: usize,
+        preview_before_cursor: Option<&str>,
         scrollbar_style: Style,
         _terminal_height: u16,
     ) {
@@ -1910,6 +1942,7 @@ impl App<'_> {
                     suggestion_prefix_width,
                     buffer,
                     cursor_byte_pos,
+                    preview_before_cursor,
                     left_chrome,
                 )
             })
@@ -2117,6 +2150,7 @@ impl App<'_> {
                     0,
                     buffer,
                     cursor_byte_pos,
+                    None,
                     left_chrome,
                 )
             })
@@ -2186,11 +2220,18 @@ fn auto_suggestions_popup_anchor_col(
     suggestion_prefix_width: usize,
     buffer: &str,
     cursor_byte_pos: usize,
+    preview_before_cursor: Option<&str>,
     left_chrome: usize,
 ) -> usize {
     let wuc_start = word_under_cursor.start;
-    if wuc_start <= cursor_byte_pos {
-        let left_part = &buffer[wuc_start..cursor_byte_pos];
+    let left_part = if let Some(preview_prefix) = preview_before_cursor {
+        Some(preview_prefix)
+    } else if wuc_start <= cursor_byte_pos {
+        Some(&buffer[wuc_start..cursor_byte_pos])
+    } else {
+        None
+    };
+    if let Some(left_part) = left_part {
         let cursor_line_part = left_part.split('\n').next_back().unwrap_or("");
         let w = unicode_width::UnicodeWidthStr::width(cursor_line_part);
         if cursor_col >= w {
@@ -2224,6 +2265,7 @@ mod tests {
             0,
             "echo test",
             4,
+            None,
             2,
         );
 
@@ -2238,6 +2280,7 @@ mod tests {
             0,
             "foo\nbar",
             7,
+            None,
             2,
         );
         assert_eq!(anchor, 0);
@@ -2251,6 +2294,7 @@ mod tests {
             4,
             "echo src/l",
             10,
+            None,
             2,
         );
         assert_eq!(anchor, 7);
@@ -2261,9 +2305,58 @@ mod tests {
             0,
             "bind Ctrl+n always=",
             19,
+            None,
             2,
         );
         assert_eq!(anchor, 10);
+    }
+
+    #[test]
+    fn test_auto_suggestions_popup_anchor_col_stays_fixed_during_inline_preview() {
+        // Without preview: "$ ls fb" (wuc at col 5, cursor at col 7) -> anchor 5 - 2 = 3.
+        let raw = auto_suggestions_popup_anchor_col(
+            7,
+            &SubString::from_parts("fb", 3),
+            0,
+            "ls fb",
+            5,
+            None,
+            2,
+        );
+        // Fuzzy preview "foo_bar" moves cursor to col 10 ("$ ls foo_b").
+        let fuzzy_preview = auto_suggestions_popup_anchor_col(
+            10,
+            &SubString::from_parts("fb", 3),
+            0,
+            "ls fb",
+            5,
+            Some("foo_b"),
+            2,
+        );
+        assert_eq!(raw, 3);
+        assert_eq!(fuzzy_preview, raw);
+
+        // Auto-quoted preview "'background noise'" shifts cursor by opening quote (+1 col).
+        let quoted_raw = auto_suggestions_popup_anchor_col(
+            9,
+            &SubString::from_parts("back", 3),
+            0,
+            "ls back",
+            7,
+            None,
+            2,
+        );
+        let quoted_preview = auto_suggestions_popup_anchor_col(
+            10,
+            &SubString::from_parts("back", 3),
+            0,
+            "ls back",
+            7,
+            Some("'back"),
+            2,
+        );
+        assert_eq!(quoted_raw, 3);
+        assert_eq!(quoted_preview, quoted_raw);
     }
 
     #[test]
