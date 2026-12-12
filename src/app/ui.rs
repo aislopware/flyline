@@ -723,6 +723,7 @@ impl App<'_> {
             AppRunningState::Exiting(ExitState::WithoutCommand)
         );
 
+        let mut preview_start_col: Option<usize> = None;
         for drawable in spans {
             let mut span = drawable.span;
             if is_cancelled {
@@ -731,6 +732,14 @@ impl App<'_> {
                 span.style = crate::settings()
                     .colour_palette
                     .convert_to_selected(span.style);
+            }
+            if drawable.is_preview_start && preview_start_col.is_none() {
+                let g = span
+                    .styled_graphemes(span.style)
+                    .next()
+                    .unwrap_or_else(|| StyledGrapheme::new(" ", Style::default()));
+                content.move_to_next_insertion_point(&g, false, None);
+                preview_start_col = Some(content.cursor_position().col as usize);
             }
             if drawable.is_cursor && cursor_pos_maybe.is_none() {
                 let g = span
@@ -752,6 +761,9 @@ impl App<'_> {
                 );
                 for span in ps2_spans {
                     content.write_tagged_span(&span);
+                }
+                if preview_start_col.is_some() && cursor_pos_maybe.is_none() {
+                    preview_start_col = Some(content.cursor_position().col as usize);
                 }
             }
         }
@@ -937,9 +949,7 @@ impl App<'_> {
                         cursor_pos_maybe,
                         self.buffer.buffer(),
                         self.buffer.cursor_byte_pos(),
-                        preview
-                            .as_ref()
-                            .map(super::completion_preview::CompletionPreview::before_cursor),
+                        preview_start_col,
                         scrollbar_style,
                         terminal_height,
                     );
@@ -1852,7 +1862,7 @@ impl App<'_> {
         cursor_pos_maybe: Option<Coord>,
         buffer: &str,
         cursor_byte_pos: usize,
-        preview_before_cursor: Option<&str>,
+        preview_start_col: Option<usize>,
         scrollbar_style: Style,
         _terminal_height: u16,
     ) {
@@ -1942,7 +1952,7 @@ impl App<'_> {
                     suggestion_prefix_width,
                     buffer,
                     cursor_byte_pos,
-                    preview_before_cursor,
+                    preview_start_col,
                     left_chrome,
                 )
             })
@@ -2220,18 +2230,17 @@ fn auto_suggestions_popup_anchor_col(
     suggestion_prefix_width: usize,
     buffer: &str,
     cursor_byte_pos: usize,
-    preview_before_cursor: Option<&str>,
+    preview_start_col: Option<usize>,
     left_chrome: usize,
 ) -> usize {
+    if let Some(anchor) = preview_start_col {
+        return anchor
+            .saturating_add(suggestion_prefix_width)
+            .saturating_sub(left_chrome);
+    }
     let wuc_start = word_under_cursor.start;
-    let left_part = if let Some(preview_prefix) = preview_before_cursor {
-        Some(preview_prefix)
-    } else if wuc_start <= cursor_byte_pos {
-        Some(&buffer[wuc_start..cursor_byte_pos])
-    } else {
-        None
-    };
-    if let Some(left_part) = left_part {
+    if wuc_start <= cursor_byte_pos {
+        let left_part = &buffer[wuc_start..cursor_byte_pos];
         let cursor_line_part = left_part.split('\n').next_back().unwrap_or("");
         let w = unicode_width::UnicodeWidthStr::width(cursor_line_part);
         if cursor_col >= w {
@@ -2323,22 +2332,24 @@ mod tests {
             None,
             2,
         );
-        // Fuzzy preview "foo_bar" moves cursor to col 10 ("$ ls foo_b").
+        // Fuzzy preview "foo_bar" moves cursor to col 10 while rendered target starts at col 5.
         let fuzzy_preview = auto_suggestions_popup_anchor_col(
             10,
             &SubString::from_parts("fb", 3),
             0,
             "ls fb",
             5,
-            Some("foo_b"),
+            Some(5),
             2,
         );
         assert_eq!(raw, 3);
         assert_eq!(fuzzy_preview, raw);
 
-        // Auto-quoted preview "'background noise'" shifts cursor by opening quote (+1 col).
-        let quoted_raw = auto_suggestions_popup_anchor_col(
-            9,
+        // Wrapped preview near right margin: "back" starts at col 75 (cursor at 79),
+        // auto-quoted "'background noise'" wraps cursor to col 0 on the next line,
+        // while rendered target start stays at col 75 (anchor 73, never jumping to 0).
+        let wrapped_raw = auto_suggestions_popup_anchor_col(
+            79,
             &SubString::from_parts("back", 3),
             0,
             "ls back",
@@ -2346,17 +2357,17 @@ mod tests {
             None,
             2,
         );
-        let quoted_preview = auto_suggestions_popup_anchor_col(
-            10,
+        let wrapped_preview = auto_suggestions_popup_anchor_col(
+            0,
             &SubString::from_parts("back", 3),
             0,
             "ls back",
             7,
-            Some("'back"),
+            Some(75),
             2,
         );
-        assert_eq!(quoted_raw, 3);
-        assert_eq!(quoted_preview, quoted_raw);
+        assert_eq!(wrapped_raw, 73);
+        assert_eq!(wrapped_preview, wrapped_raw);
     }
 
     #[test]
