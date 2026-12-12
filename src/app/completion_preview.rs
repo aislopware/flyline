@@ -40,10 +40,6 @@ impl App<'_> {
 }
 
 impl CompletionPreview {
-    pub(super) fn before_cursor(&self) -> &str {
-        &self.text[..self.cursor_in_preview]
-    }
-
     pub(super) fn new(
         buffer: &flybuffer::TextBuffer,
         target: &flybuffer::SubString,
@@ -180,6 +176,7 @@ pub(super) struct DrawableBufferSpan {
     pub span: Span<'static>,
     pub tags: Vec<Tag>,
     pub is_cursor: bool,
+    pub is_preview_start: bool,
     pub is_in_selection: bool,
     pub newline: bool,
 }
@@ -207,6 +204,7 @@ impl FormattedBuffer {
                         span,
                         tags,
                         is_cursor,
+                        is_preview_start: false,
                         is_in_selection,
                         newline: part.token.token.kind == TokenKind::Newline,
                     });
@@ -228,6 +226,7 @@ impl FormattedBuffer {
                         span: Span::styled(graph.to_owned(), span.style),
                         tags: vec![tag],
                         is_cursor: std::mem::take(&mut cursor_after_preview),
+                        is_preview_start: false,
                         is_in_selection,
                         newline: part.token.token.kind == TokenKind::Newline,
                     });
@@ -283,6 +282,7 @@ impl FormattedBuffer {
                 span: Span::styled(if newline { " " } else { graph }.to_owned(), style),
                 tags: vec![Tag::Command(source.unwrap_or(preview.cursor))],
                 is_cursor: is_cursor && is_match,
+                is_preview_start: byte == 0,
                 is_in_selection: false,
                 newline,
             });
@@ -297,6 +297,7 @@ impl FormattedBuffer {
             span: Span::raw(""),
             tags: vec![],
             is_cursor: true,
+            is_preview_start: false,
             is_in_selection: false,
             newline: false,
         }
